@@ -21,15 +21,26 @@ public static class Config
         new("weatherapi.write", "Weather API write access")
     ];
 
-    public static IEnumerable<ApiResource> ApiResources => new[]
+    /// <param name="postQuantumAlgorithm">
+    /// When set (e.g. "ML-DSA-65"), access tokens for the weatherapi resource are signed with that algorithm.
+    /// The API must run Microsoft.IdentityModel 8.23+ on a platform with ML-DSA support.
+    /// </param>
+    public static IEnumerable<ApiResource> GetApiResources(string? postQuantumAlgorithm = null)
     {
-        new ApiResource("weatherapi")
+        var weatherApi = new ApiResource("weatherapi")
         {
             Scopes = { "weatherapi.read", "weatherapi.write" },
             ApiSecrets = { new Secret("ScopeSecret".Sha256()) },
             UserClaims = { "email", "role" }
+        };
+
+        if (postQuantumAlgorithm != null)
+        {
+            weatherApi.AllowedAccessTokenSigningAlgorithms.Add(postQuantumAlgorithm);
         }
-    };
+
+        return [weatherApi];
+    }
 
     private static Secret PublicKey = new Secret
     {
@@ -47,8 +58,16 @@ public static class Config
             """
     };
 
-    public static IEnumerable<Client> Clients =>
-        new Client[]
+    /// <summary>Clients without post-quantum signing (used by the client portal pages).</summary>
+    public static IEnumerable<Client> Clients => GetClients();
+
+    /// <param name="postQuantumAlgorithm">
+    /// When set (e.g. "ML-DSA-65"), the interactive clients receive ID tokens signed with that algorithm.
+    /// Those relying parties must run Microsoft.IdentityModel 8.23+ (or any library with ML-DSA / "AKP" support).
+    /// </param>
+    public static IEnumerable<Client> GetClients(string? postQuantumAlgorithm = null)
+    {
+        var clients = new Client[]
         {
             // m2m client credentials flow client
             new Client
@@ -107,4 +126,15 @@ public static class Config
                 AccessTokenLifetime = 75
             },
         };
+
+        if (postQuantumAlgorithm != null)
+        {
+            foreach (var client in clients.Where(c => c.ClientId is "interactive" or "interactive.confidential.short.jwt"))
+            {
+                client.AllowedIdentityTokenSigningAlgorithms.Add(postQuantumAlgorithm);
+            }
+        }
+
+        return clients;
+    }
 }

@@ -4,6 +4,8 @@
         <TargetFramework>net11.0</TargetFramework>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
+        <!-- ML-DSA APIs are [Experimental] in .NET -->
+        <NoWarn>$(NoWarn);SYSLIB5006</NoWarn>
     </PropertyGroup>
 
     <ItemGroup>
@@ -11,6 +13,11 @@
         <PackageReference Include="Google.Apis.Auth.AspNetCore3" Version="1.78.0" />
         <PackageReference Include="Microsoft.AspNetCore.Authentication.Google" Version="11.0.0" />
         <PackageReference Include="NReco.Logging.File" Version="1.4.0" />
+
+        <!-- ML-DSA (post-quantum) signing support in IdentityModel arrived in 8.23; Duende.IdentityServer pulls in an older one transitively -->
+        <PackageReference Include="Microsoft.IdentityModel.Tokens" Version="8.25.0" />
+        <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.25.0" />
+        <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.25.0" />
 
         <!-- <PackageReference Include="Microsoft.VisualStudio.Web.CodeGeneration.Design" Version="9.0.0" /> -->
         <PackageReference Include="Duende.IdentityServer.AspNetIdentity" version="8.0.11" />
