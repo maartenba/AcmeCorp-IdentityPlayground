@@ -392,9 +392,3 @@ Outside .NET, many JWT libraries can't verify ML-DSA yet, tokens get much larger
 Duende IdentityServer has no built-in ML-DSA support yet. In the sample, we added it with a custom discovery response generator and JWKS writer, a token service decorator, and decorators on the key protector and key manager. Clients and APIs opt in to post-quantum signed tokens one at a time, and IdentityServer's own automatic key management rotates and stores the ML-DSA keys, including in the operational store. Clients that haven't opted in get the same tokens as before.
 
 Using IdentityServer's extensibility, you can sign tokens with post-quantum cryptography in Duende IdentityServer today.
-
-To get started:
-
-- [Start with Duende IdentityServer for free](https://duendesoftware.com/start-for-free), and try the sample with your own setup.
-- [Talk to a Duende expert](https://duendesoftware.com/contact/sales) about your PQC migration plan.
-- Read the [key management documentation](https://docs.duendesoftware.com/identityserver/fundamentals/key-management) to see the lifecycle the sample builds on.
