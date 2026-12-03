@@ -12,6 +12,8 @@ You can sign OpenID Connect and OAuth tokens with post-quantum cryptography in D
 
 This article explains what post-quantum cryptography is and what the NSA and the OpenID Foundation recommend. It then shows how we got a complete IdentityServer sample working with ML-DSA signed tokens: [AcmeCorp-IdentityPlayground (`pqc` branch)](https://github.com/maartenba/AcmeCorp-IdentityPlayground/tree/pqc), with an API, a web app and a console client. We also cover the tradeoffs to know about before you start.
 
+> **Important:** This blog post is not a production-ready implementation. It's a proof of concept to show how to use ML-DSA with IdentityServer. Duende does not provide any guarantees or support on the example shown in this post.
+
 ## What is post-quantum cryptography (PQC)?
 
 Post-quantum cryptography (PQC) is cryptography that stays secure against an attacker with a large quantum computer. RSA and ECDSA rely on math problems that ordinary computers can't solve in any reasonable time: factoring large numbers, and the discrete logarithm on elliptic curves. A large enough quantum computer could solve both quickly. Nobody has built one yet, and nobody knows when someone will.
