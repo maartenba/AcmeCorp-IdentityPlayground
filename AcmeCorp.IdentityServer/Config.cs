@@ -88,8 +88,9 @@ public static class Config
                 ClientId = "interactive.confidential.short.jwt",
                 ClientName = "Interactive client (Code with PKCE) using private key JWT authentication with short access token lifetime",
 
-                RedirectUris = { "https://notused" },
-                PostLogoutRedirectUris = { "https://notused" },
+                // loopback redirect used by AcmeCorp.Console (fixed port, see SystemBrowser in Program.cs)
+                RedirectUris = { "http://127.0.0.1:7890" },
+                PostLogoutRedirectUris = { "http://127.0.0.1:7890" },
 
                 ClientSecrets = { PublicKey },
 

@@ -1,9 +1,9 @@
 ﻿using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text.Json;
-using IdentityModel;
-using IdentityModel.Client;
-using IdentityModel.OidcClient;
+using Duende.IdentityModel;
+using Duende.IdentityModel.Client;
+using Duende.IdentityModel.OidcClient;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 using System;
@@ -25,6 +25,10 @@ public static class Program
         await SignIn();
     }
 
+    // DEMO KEY ONLY - DO NOT REUSE. This private key is committed to source control and is therefore
+    // public: anyone with this repository can sign client assertions as "interactive.confidential.short.jwt".
+    // A real application must load its private key from secure storage (e.g. OS key store, Key Vault)
+    // and register only the matching public key in IdentityServer.
     // lang=json
     private static string rsaKey = """
                                    {
@@ -54,7 +58,7 @@ public static class Program
             {
                 new Claim(JwtClaimTypes.JwtId, Guid.NewGuid().ToString()),
                 new Claim(JwtClaimTypes.Subject, clientId),
-                new Claim(JwtClaimTypes.IssuedAt, now.ToEpochTime().ToString(), ClaimValueTypes.Integer64)
+                new Claim(JwtClaimTypes.IssuedAt, new DateTimeOffset(now).ToUnixTimeSeconds().ToString(), ClaimValueTypes.Integer64)
             },
             now,
             now.AddMinutes(1),
@@ -67,9 +71,9 @@ public static class Program
 
     private static async Task SignIn()
     {
-        // create a redirect URI using an available port on the loopback address.
-        // requires the OP to allow random ports on 127.0.0.1 - otherwise set a static port
-        var browser = new SystemBrowser();
+        // use a fixed port on the loopback address; this redirect URI must be registered
+        // on the "interactive.confidential.short.jwt" client in IdentityServer (Config.cs)
+        var browser = new SystemBrowser(port: 7890);
         var redirectUri = string.Format($"http://127.0.0.1:{browser.Port}");
         var authority = "https://localhost:5443";
 
@@ -90,12 +94,27 @@ public static class Program
             FilterClaims = false,
 
             Browser = browser,
-            IdentityTokenValidator = new JwtHandlerIdentityTokenValidator(),
             RefreshTokenInnerHttpHandler = new SocketsHttpHandler(),
         };
 
         _oidcClient = new OidcClient(options);
         var result = await _oidcClient.LoginAsync(new LoginRequest());
+
+        if (result.IsError)
+        {
+            ShowResult(result);
+            return;
+        }
+
+        // OIDC Core 3.1.3.3: a successful code-flow token response must contain an ID token.
+        // OidcClient does not enforce this. No IdentityTokenValidator is configured: the ID token
+        // comes straight from the token endpoint over TLS, which OIDC Core 3.1.3.7 allows in place
+        // of signature validation (same approach as Duende's ConsoleClientWithBrowser sample).
+        if (string.IsNullOrEmpty(result.IdentityToken))
+        {
+            System.Console.WriteLine("\n\nError:\nToken response did not contain an identity token.");
+            return;
+        }
 
         _apiClient = new HttpClient(result.RefreshTokenHandler)
         {
