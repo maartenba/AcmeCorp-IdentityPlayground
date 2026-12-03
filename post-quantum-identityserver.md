@@ -34,6 +34,34 @@ For encryption, the risk starts today. An attacker can record encrypted traffic 
 
 For signatures, the risk starts once a quantum computer exists, because only then can signatures be forged. The catch is the migration itself. Changing the signature algorithm in an identity system means updating the identity provider along with every client library, API and relying party, and that takes years.
 
+### How do attackers harvest encrypted traffic and tokens?
+
+Harvesting means recording network traffic and storing it. An attacker doesn't need to break anything to do this. They need a place on the network path between the user and your servers, for example a compromised router or Wi-Fi network, a tapped link at a network provider, or a rerouted internet connection. They keep the encrypted traffic they capture until they can decrypt it.
+
+A TLS connection starts with a handshake in which the client and server agree on a session key. Classical TLS, including TLS 1.3 without a post-quantum key exchange, agrees on that key with elliptic-curve Diffie-Hellman (ECDHE). A quantum computer could recover the session key from a recorded handshake and then decrypt everything sent over that connection. TLS 1.3 by itself doesn't change this. What changes it is a hybrid key exchange such as `X25519MLKEM768`, which combines classical X25519 with ML-KEM-768 and is standardized in [RFC 10024](https://datatracker.ietf.org/doc/rfc10024/). TLS 1.2 and earlier don't support post-quantum key exchange at all.
+
+Support for `X25519MLKEM768` is already widespread:
+
+- **OpenSSL 3.5** offers and prefers it by default, according to its [release notes](https://openssl.org/news/openssl-3.5-notes.html). In our tests, ASP.NET Core's Kestrel server on Linux with OpenSSL 3.5 negotiated it with no code or configuration changes. A Linux distribution's crypto policy or OpenSSL configuration can override these defaults.
+- **Windows** supports it in TLS on Windows 11 and Windows Server 2025 with the July 2026 updates, but it [isn't enabled by default](https://techcommunity.microsoft.com/blog/post-quantum-crypto-tech-blog/windows-tls-1-3-and-post-quantum-crypto-faq/4556389). An administrator has to enable it, for example with Group Policy or PowerShell. Microsoft describes the steps for Kestrel in [ASP.NET, Kestrel and Schannel GA with TLS 1.3 Post-Quantum Cryptography](https://techcommunity.microsoft.com/blog/post-quantum-crypto-tech-blog/asp-net-kestrel-and-schannel-ga-with-tls-1-3-post-quantum-cryptography/4536649).
+- **Browsers** offer it by default in [Chrome](https://security.googleblog.com/2024/09/a-new-path-for-kyber-on-web.html) and Edge from version 131 and in [Firefox](https://www.mozilla.org/en-US/firefox/132.0/releasenotes/) from version 132 on desktop. Apple enabled it [in iOS 26, iPadOS 26, macOS Tahoe 26 and visionOS 26](https://support.apple.com/en-us/122756), including Safari.
+
+Both ends of a connection have to support the same hybrid group. A load balancer or reverse proxy that terminates TLS creates a separate connection to your application, and that connection only gets post-quantum protection if both of its ends support it too. If one side doesn't support it, the connection falls back to a classical group such as X25519.
+
+For an identity system, a recorded connection can contain:
+
+- the user's password or other credentials, as entered on the login page;
+- authorization codes, ID tokens, access tokens and refresh tokens;
+- client secrets sent to the token endpoint;
+- authentication cookies, including any tokens stored in them;
+- the personal data that APIs return.
+
+Signing a token doesn't hide its contents. A JWT is only Base64url encoded, so anyone who can read the traffic can read the claims in it, whichever algorithm signed it. ML-DSA token signing therefore doesn't protect against harvesting. Encryption in transit does.
+
+**If your traffic uses a post-quantum key exchange,** a recorded connection stays unreadable even once quantum computers exist. This holds for every TLS hop, including traffic between a load balancer and the application.
+
+**If your traffic uses only classical key exchange,** connections recorded today can be decrypted later. Access tokens, ID tokens and authorization codes will usually have expired by then, so an attacker can't use them to sign in. Their contents are still exposed, and so are credentials that stay valid much longer, such as passwords, client secrets and refresh tokens that don't expire.
+
 ## What do the NSA and the OpenID Foundation recommend, and what does .NET support?
 
 ### The NSA: start the migration now
