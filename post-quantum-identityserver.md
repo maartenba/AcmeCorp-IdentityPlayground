@@ -256,6 +256,27 @@ We also ran a rotation test with short intervals: 40-second rotation, 10-second 
 
 A restart test changed the configuration between starts. ML-DSA keys survived restarts, and keys from the static-key version were imported with their original kid. ML-DSA-87 ran next to ML-DSA-65, and turning the feature off and back on picked up the same key again.
 
+## How do ML-DSA tokens affect cookies?
+
+Larger tokens mean larger cookies in web apps that keep tokens in their authentication cookie. The sample's WeatherApp does this with the common `SaveTokens = true` setting, which stores the ID token, access token and refresh token in the encrypted cookie. ASP.NET Core splits a large cookie into chunks automatically, so sign-in kept working. We measured the cookie in our test setup:
+
+| Tokens in the cookie | Cookie chunks | Total cookie size |
+|---|---|---|
+| RS256 | 2 | about 4.2 KB |
+| ML-DSA-65 | 4 | about 15.1 KB |
+
+The browser sends that cookie with every request to the app. Kestrel accepts up to 32 KB of request headers by default, but reverse proxies and load balancers in front of your app can have lower limits. IdentityServer's own cookies stay small, because they don't contain tokens.
+
+### Keep tokens on the server with server-side sessions
+
+We recommend keeping tokens out of the cookie. With server-side sessions, the session data, including the tokens, is stored on the server, and the cookie only carries a session identifier. The cookie stays small with any signing algorithm, and you can also see and revoke active sessions.
+
+- **Duende BFF.** For browser-based apps, the [Duende Backend for Frontend (BFF) security framework](https://duendesoftware.com/products/capabilities/backend-for-frontend) has built-in support for [server-side sessions](https://docs.duendesoftware.com/bff/fundamentals/session/server-side-sessions/). The BFF keeps tokens on the server, so they never reach the browser, and it also handles token refresh and back-channel logout.
+- **IdentityServer.** IdentityServer has its own [server-side sessions](https://docs.duendesoftware.com/identityserver/ui/server-side-sessions/) for the session at the identity provider. The sample already enables them, which is why IdentityServer's session cookie is only an identifier. They also enable session management features such as listing and ending a user's sessions.
+- **Plain ASP.NET Core.** If you use the cookie handler directly, set [`CookieAuthenticationOptions.SessionStore`](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.authentication.cookies.cookieauthenticationoptions.sessionstore) to an `ITicketStore` implementation, for example one backed by a distributed cache. The cookie then holds only a key, and the authentication ticket with its tokens stays on the server.
+
+If you pilot ML-DSA with a web app, measure its cookie size first. If the cookie is close to a proxy limit, move to server-side sessions before you opt the app in.
+
 ## How do I try ML-DSA on macOS?
 
 .NET doesn't support ML-DSA on macOS yet. We checked on .NET 11 and macOS 27, where `MLDsa.IsSupported` returns `false`. On a Mac, the sample IdentityServer logs a warning and issues RS256 tokens. To try ML-DSA locally, run IdentityServer in a Linux container. The .NET Alpine images include OpenSSL 3.5, so PQC works there without extra setup.
@@ -309,7 +330,7 @@ The sample is a working implementation, but IdentityServer doesn't include this 
 
 - **Platform.** ML-DSA needs Linux with OpenSSL 3.5 or later, or Windows with CNG PQC. macOS isn't supported in .NET 11, and support is currently planned for .NET 12. Every IdentityServer node, API and client that handles ML-DSA tokens needs a supported platform.
 - **Experimental APIs.** `MLDsa` is `[Experimental]` in .NET, and so is the hybrid `CompositeMLDsa`. Expect API changes.
-- **Token size.** An ML-DSA-65 token is about 4.8 KB. Web apps that store tokens in their authentication cookie depend on cookie chunking. Check the header size limits of your reverse proxies. Server-side sessions help.
+- **Token size.** An ML-DSA-65 token is about 4.8 KB. In the sample web app, the authentication cookie grows from about 4.2 KB to about 15.1 KB. Check the header size limits of your reverse proxies, and consider [server-side sessions](#keep-tokens-on-the-server-with-server-side-sessions) so tokens stay out of the cookie.
 - **Relying-party readiness.** Every API and client receiving ML-DSA tokens needs a library that supports them. On .NET, that currently means pinning `Microsoft.IdentityModel` 8.23 or later. For other languages, check the support table in the OpenID Foundation's article, because many popular libraries have no plans yet.
 - **Publishing an `AKP` key affects every client.** All clients download it from the JWKS, including those that never opt in. `Microsoft.IdentityModel` handles this correctly, but test your other stacks.
 - **No `at_hash` or `c_hash`.** ML-DSA clients must use the authorization code flow until the specifications define a hash.
@@ -326,7 +347,7 @@ We suggest the following order, based on the OpenID Foundation's guidance and th
 1. **Inventory.** List where your identity system relies on RSA or ECDSA, such as token signing, client authentication, TLS certificates and SAML.
 2. **Move TLS first.** Use TLS 1.3 and enable post-quantum key exchange where your platform supports it.
 3. **Check your relying parties.** Find out which JWT libraries your clients and APIs use, whether they support ML-DSA, and whether they tolerate `AKP` keys.
-4. **Pilot with one API and one client.** Enable ML-DSA for them only, measure token sizes, and watch your proxy and application logs.
+4. **Pilot with one API and one client.** Enable ML-DSA for them only, measure token and cookie sizes, and watch your proxy and application logs. Web apps that store tokens in their cookie are good candidates for server-side sessions.
 5. **Expand per relying party.** Opt in more clients as their libraries are upgraded, and keep RS256 or ES256 for everyone else.
 6. **Plan for change.** The standards are still evolving, so choose infrastructure that can switch algorithms again later.
 
