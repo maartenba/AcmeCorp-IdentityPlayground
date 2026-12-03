@@ -1,16 +1,18 @@
 ---
 title: "Post-Quantum Cryptography for OpenID Connect: ML-DSA Token Signing in Duende IdentityServer"
-meta_description: "What post-quantum cryptography means for OpenID Connect and OAuth, and how to sign tokens with ML-DSA in Duende IdentityServer and .NET today, with tradeoffs and a Docker setup for macOS."
+meta_description: "What the NSA's December 2026 post-quantum advisory means for OpenID Connect and OAuth, and a proof of concept that signs tokens with ML-DSA in Duende IdentityServer."
+date_published: 2026-12-03
+date_modified: 2026-12-03
 slug: post-quantum-cryptography-identityserver-ml-dsa
 primary_keyword: post-quantum cryptography
-secondary_keywords: [what is post-quantum cryptography, PQC migration, ML-DSA, ML-DSA signature size, harvest now decrypt later, CNSA 2.0, post-quantum OpenID Connect, ML-DSA .NET]
+secondary_keywords: [NSA post-quantum advisory, CNSA 2.0, harvest now decrypt later, trust now forge later, X25519MLKEM768, crypto agility, PQC readiness, PQC migration, what is post-quantum cryptography, ML-DSA, ML-DSA signature size, post-quantum OpenID Connect, post-quantum JWT, ML-DSA .NET]
 ---
 
 # Post-Quantum Cryptography for OpenID Connect: Signing Tokens with ML-DSA in Duende IdentityServer
 
-You can sign OpenID Connect and OAuth tokens with post-quantum cryptography in Duende IdentityServer today. .NET 10 and later includes ML-DSA, the post-quantum signature algorithm standardized by NIST, and `Microsoft.IdentityModel` can sign and validate ML-DSA JWTs. IdentityServer doesn't support ML-DSA by default yet, but you can add it through its extension points.
+It's possible to sign OpenID Connect and OAuth tokens with post-quantum cryptography in Duende IdentityServer today, as the proof of concept in this article shows. .NET 10 and later includes ML-DSA, the post-quantum signature algorithm standardized by NIST, and `Microsoft.IdentityModel` can sign and validate ML-DSA JWTs. IdentityServer doesn't support ML-DSA yet, but the proof of concept adds it through IdentityServer's extension points.
 
-This article explains what post-quantum cryptography is and what the NSA and the OpenID Foundation recommend. It then shows how we got a complete IdentityServer sample working with ML-DSA signed tokens: [AcmeCorp-IdentityPlayground (`pqc` branch)](https://github.com/maartenba/AcmeCorp-IdentityPlayground/tree/pqc), with an API, a web app and a console client. We also cover the tradeoffs to know about before you start.
+On December 1, 2026, the NSA asked organizations to accelerate their move to post-quantum cryptography. This article explains what post-quantum cryptography is, what the NSA's advisory and the OpenID Foundation's guidance mean for identity systems. It then shows how we got a complete IdentityServer sample working with ML-DSA signed tokens: [AcmeCorp-IdentityPlayground (`pqc` branch)](https://github.com/maartenba/AcmeCorp-IdentityPlayground/tree/pqc), with an API, a web app and a console client. We also cover the tradeoffs to know about before you start.
 
 > **Important:** This blog post is not a production-ready implementation. It's a proof of concept to show how to use ML-DSA with IdentityServer. Duende does not provide any guarantees or support on the example shown in this post.
 
@@ -38,16 +40,6 @@ For signatures, the risk starts once a quantum computer exists, because only the
 
 Harvesting means recording network traffic and storing it. An attacker doesn't need to break anything to do this. They need a place on the network path between the user and your servers, for example a compromised router or Wi-Fi network, a tapped link at a network provider, or a rerouted internet connection. They keep the encrypted traffic they capture until they can decrypt it.
 
-A TLS connection starts with a handshake in which the client and server agree on a session key. Classical TLS, including TLS 1.3 without a post-quantum key exchange, agrees on that key with elliptic-curve Diffie-Hellman (ECDHE). A quantum computer could recover the session key from a recorded handshake and then decrypt everything sent over that connection. TLS 1.3 by itself doesn't change this. What changes it is a hybrid key exchange such as `X25519MLKEM768`, which combines classical X25519 with ML-KEM-768 and is standardized in [RFC 10024](https://datatracker.ietf.org/doc/rfc10024/). TLS 1.2 and earlier don't support post-quantum key exchange at all.
-
-Support for `X25519MLKEM768` is already widespread:
-
-- **OpenSSL 3.5** offers and prefers it by default, according to its [release notes](https://openssl.org/news/openssl-3.5-notes.html). In our tests, ASP.NET Core's Kestrel server on Linux with OpenSSL 3.5 negotiated it with no code or configuration changes. A Linux distribution's crypto policy or OpenSSL configuration can override these defaults.
-- **Windows** supports it in TLS on Windows 11 and Windows Server 2025 with the July 2026 updates, but it [isn't enabled by default](https://techcommunity.microsoft.com/blog/post-quantum-crypto-tech-blog/windows-tls-1-3-and-post-quantum-crypto-faq/4556389). An administrator has to enable it, for example with Group Policy or PowerShell. Microsoft describes the steps for Kestrel in [ASP.NET, Kestrel and Schannel GA with TLS 1.3 Post-Quantum Cryptography](https://techcommunity.microsoft.com/blog/post-quantum-crypto-tech-blog/asp-net-kestrel-and-schannel-ga-with-tls-1-3-post-quantum-cryptography/4536649).
-- **Browsers** offer it by default in [Chrome](https://security.googleblog.com/2024/09/a-new-path-for-kyber-on-web.html) and Edge from version 131 and in [Firefox](https://www.mozilla.org/en-US/firefox/132.0/releasenotes/) from version 132 on desktop. Apple enabled it [in iOS 26, iPadOS 26, macOS Tahoe 26 and visionOS 26](https://support.apple.com/en-us/122756), including Safari.
-
-Both ends of a connection have to support the same hybrid group. A load balancer or reverse proxy that terminates TLS creates a separate connection to your application, and that connection only gets post-quantum protection if both of its ends support it too. If one side doesn't support it, the connection falls back to a classical group such as X25519.
-
 For an identity system, a recorded connection can contain:
 
 - the user's password or other credentials, as entered on the login page;
@@ -58,23 +50,35 @@ For an identity system, a recorded connection can contain:
 
 Signing a token doesn't hide its contents. A JWT is only Base64url encoded, so anyone who can read the traffic can read the claims in it, whichever algorithm signed it. ML-DSA token signing therefore doesn't protect against harvesting. Encryption in transit does.
 
+### What is X25519MLKEM768?
+
+A TLS connection starts with a handshake in which the client and server agree on a session key. Classical TLS, including TLS 1.3 without a post-quantum key exchange, agrees on that key with elliptic-curve Diffie-Hellman (ECDHE). A quantum computer could recover the session key from a recorded handshake and then decrypt everything sent over that connection. TLS 1.3 by itself doesn't change this. What changes it is a hybrid key exchange such as `X25519MLKEM768`, which combines classical X25519 with ML-KEM-768 and is standardized in [RFC 10024](https://datatracker.ietf.org/doc/rfc10024/). TLS 1.2 and earlier don't support post-quantum key exchange at all.
+
+Support for `X25519MLKEM768` is already widespread:
+
+- **OpenSSL 3.5** offers and prefers it by default, according to its [release notes](https://openssl.org/news/openssl-3.5-notes.html). In our tests, ASP.NET Core's Kestrel server on Linux with OpenSSL 3.5 negotiated it with no code or configuration changes. A Linux distribution's crypto policy or OpenSSL configuration can override these defaults.
+- **Windows** supports it in TLS on Windows 11 and Windows Server 2025 with the July 2026 updates, but it [isn't enabled by default](https://techcommunity.microsoft.com/blog/post-quantum-crypto-tech-blog/windows-tls-1-3-and-post-quantum-crypto-faq/4556389). An administrator has to enable it, for example with Group Policy or PowerShell. Microsoft describes the steps for Kestrel in [ASP.NET, Kestrel and Schannel GA with TLS 1.3 Post-Quantum Cryptography](https://techcommunity.microsoft.com/blog/post-quantum-crypto-tech-blog/asp-net-kestrel-and-schannel-ga-with-tls-1-3-post-quantum-cryptography/4536649).
+- **Browsers** offer it by default in [Chrome](https://security.googleblog.com/2024/09/a-new-path-for-kyber-on-web.html) and Edge from version 131 and in [Firefox](https://www.mozilla.org/en-US/firefox/132.0/releasenotes/) from version 132 on desktop. Apple enabled it [in iOS 26, iPadOS 26, macOS Tahoe 26 and visionOS 26](https://support.apple.com/en-us/122756), including Safari.
+
+Both ends of a connection have to support the same hybrid group. A load balancer or reverse proxy that terminates TLS creates a separate connection to your application, and that connection only gets post-quantum protection if both of its ends support it too. If one side doesn't support it, the connection falls back to a classical group such as X25519.
+
 **If your traffic uses a post-quantum key exchange,** a recorded connection stays unreadable even once quantum computers exist. This holds for every TLS hop, including traffic between a load balancer and the application.
 
 **If your traffic uses only classical key exchange,** connections recorded today can be decrypted later. Access tokens, ID tokens and authorization codes will usually have expired by then, so an attacker can't use them to sign in. Their contents are still exposed, and so are credentials that stay valid much longer, such as passwords, client secrets and refresh tokens that don't expire.
 
-## What do the NSA and the OpenID Foundation recommend, and what does .NET support?
+## What does the NSA's December 2026 post-quantum advisory mean for identity systems?
 
-### The NSA: start the migration now
+On December 1, 2026, the NSA [advised owners, operators and vendors of National Security Systems](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation) to "immediately accelerate" their transition to post-quantum cryptography. The NSA cites recent cryptographic discoveries and adversaries that are already collecting data to exploit later. The press release and advisory name "harvest now, decrypt later" for encrypted data and "trust now, forge later" for signatures. "Trust now, forge later" means that a signature trusted today, for example on software, firmware or a certificate, can be forged once a quantum computer exists. Anything that must stay trustworthy for years therefore needs post-quantum signatures well before that point.
 
-On December 1, 2026, the NSA [advised owners, operators and vendors of National Security Systems](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation) to "immediately accelerate" their transition to post-quantum cryptography. According to the press release, frontier AI companies responsibly disclosed findings that affect some cryptography currently in use. Adversaries are also already collecting data to exploit later. The press release and advisory name "harvest now, decrypt later" for encrypted data and "trust now, forge later" for signatures.
+The NSA asks organizations to prioritize CNSA 2.0, its suite of post-quantum algorithms, and to require it when buying new technology. The NSA also asks organizations to inventory where they depend on public-key algorithms, digital signatures and firmware validation, and plan how to move systems that are already deployed. The NSA also asks for crypto agility, meaning systems that can switch algorithms again later without being rebuilt.
 
-The NSA asks organizations to prioritize CNSA 2.0, its suite of post-quantum algorithms, and to require it when buying new technology. Organizations should also inventory where they depend on public-key algorithms, digital signatures and firmware validation, and plan how to move systems that are already deployed.
+The accompanying advisory, [Immediate Actions to Push Toward Post-Quantum](https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF), lists concrete steps. They include moving TLS to version 1.3 with post-quantum profiles, setting up certificate authorities that support the new algorithms, applying vendor updates, and asking vendors about the PQC readiness of their products.
 
-The accompanying advisory, [Immediate Actions to Push Toward Post-Quantum](https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF), lists concrete steps. They include moving TLS to version 1.3 with post-quantum profiles, setting up certificate authorities that support the new algorithms, applying vendor updates, and asking vendors whether their products are ready for PQC.
-
-The guidance is formally aimed at National Security Systems, and the NSA explicitly addresses vendors alongside owners and operators. In a joint statement, the NSA, CISA and the Office of the National Cyber Director also said the recent discoveries "do not present an immediate and widespread threat" to current cryptography. For signatures, CNSA 2.0 specifies ML-DSA-87, which the sample below supports through configuration.
+The guidance is formally aimed at National Security Systems, and the NSA explicitly addresses vendors alongside owners and operators. In a joint statement, the NSA, CISA and the Office of the National Cyber Director also said these discoveries "do not present an immediate and widespread threat" to current cryptography. For signatures, CNSA 2.0 specifies ML-DSA-87, which the sample below supports through configuration.
 
 The advisory adds urgency to guidance for identity systems that the OpenID Foundation had already published months earlier.
+
+## What does the OpenID Foundation recommend, and what does .NET support?
 
 ### The OpenID Foundation: migrate one relying party at a time
 
@@ -131,7 +135,7 @@ Each of these can be handled through an IdentityServer extension point, as the n
 
 ## How to implement ML-DSA token signing in IdentityServer
 
-The sample, [AcmeCorp-IdentityPlayground on GitHub](https://github.com/maartenba/AcmeCorp-IdentityPlayground/tree/pqc) (`pqc` branch), is a small but complete system. The post-quantum code lives in [`AcmeCorp.IdentityServer/PostQuantum`](https://github.com/maartenba/AcmeCorp-IdentityPlayground/tree/pqc/AcmeCorp.IdentityServer/PostQuantum). The sample contains:
+The sample, [AcmeCorp-IdentityPlayground on GitHub](https://github.com/maartenba/AcmeCorp-IdentityPlayground/tree/pqc) (`pqc` branch), is a proof of concept with a small but complete system. The post-quantum code lives in [`AcmeCorp.IdentityServer/PostQuantum`](https://github.com/maartenba/AcmeCorp-IdentityPlayground/tree/pqc/AcmeCorp.IdentityServer/PostQuantum). The sample contains:
 
 - **IdentityServer** with ASP.NET Identity and automatic key management;
 - **WeatherApi**, which validates JWT access tokens;
@@ -365,7 +369,7 @@ The API and the clients also need ML-DSA support to validate tokens, so run them
 
 ## What are the tradeoffs and limitations?
 
-The sample is a working implementation, but IdentityServer doesn't include this as a feature. It has these limits:
+The sample is a proof of concept. IdentityServer doesn't include this as a feature, and Duende doesn't support it. The proof of concept has these limits:
 
 - **Platform.** ML-DSA needs Linux with OpenSSL 3.5 or later, or Windows with CNG PQC. macOS isn't supported in .NET 11, and support is currently planned for .NET 12. Every IdentityServer node needs a supported platform, as does every API or client that verifies ML-DSA signatures.
 - **Experimental APIs.** `MLDsa` is `[Experimental]` in .NET, and so is the hybrid `CompositeMLDsa`. The APIs may still change.
@@ -393,10 +397,19 @@ Our team is still looking into formalizing guidance for Duende IdentityServer, a
 
 ## Frequently asked questions
 
+**What does the NSA's post-quantum advisory mean for OAuth and OpenID Connect?**
+The advisory asks organizations to inventory where they depend on public-key algorithms and digital signatures, and to move to CNSA 2.0. In an OAuth or OpenID Connect deployment, that includes the TLS connections between users, clients, APIs and the identity provider, and the signatures on ID tokens and JWT access tokens. TLS can use a hybrid post-quantum key exchange today. Token signatures can move to ML-DSA as relying parties add support, as the proof of concept in this article shows.
+
+**What is CNSA 2.0?**
+CNSA 2.0 is the NSA's Commercial National Security Algorithm Suite 2.0, the set of quantum-resistant algorithms required for US National Security Systems. For TLS and signatures, [Microsoft summarizes it](https://techcommunity.microsoft.com/blog/post-quantum-crypto-tech-blog/windows-tls-1-3-and-post-quantum-crypto-faq/4556389) as ML-KEM-1024 for key establishment, ML-DSA-87 for digital signatures, SHA-384 or SHA-512 for hashing, and AES-256 for encryption. Its formal scope is National Security Systems, but vendors and other organizations also use it as a planning target.
+
+**What is "trust now, forge later"?**
+"Trust now, forge later" is the signature counterpart of "harvest now, decrypt later." Data signed today with RSA or ECDSA, such as software, firmware or certificates, is trusted for as long as the signature is valid. Once a quantum computer can forge those signatures, an attacker could create fake signed data that systems still trust. The NSA names this risk in its December 2026 advisory.
+
 **Is ML-DSA the same as CRYSTALS-Dilithium?**
 ML-DSA is the standardized version of CRYSTALS-Dilithium, published by NIST as FIPS 204 in 2024.
 
-**Which ML-DSA variant should I use for tokens?**
+**Which ML-DSA variants exist?**
 Duende's .NET 10 guide lists ML-DSA-65 for general signing. ML-DSA-44 has the smallest keys and signatures. CNSA 2.0 specifies ML-DSA-87. The sample supports all three.
 
 **Does post-quantum token signing protect against "harvest now, decrypt later"?**
@@ -409,9 +422,9 @@ No. IdentityServer can sign tokens per client and per API, so you can move one r
 Not in .NET 10 or .NET 11. Use Docker with a Linux image, as shown above.
 
 **Will Duende IdentityServer support ML-DSA natively?**
-IdentityServer 8.0.11 doesn't include ML-DSA support. The extension points shown in this article let you use it today. Our team is still looking into this, and we'll keep you updated.
+IdentityServer 8.0.11 doesn't include ML-DSA support. The proof of concept in this article shows that its extension points make it possible today. Our team is still looking into this, and we'll keep you updated.
 
-## Conclusion: you can use PQC in Duende IdentityServer today
+## Conclusion: PQC in Duende IdentityServer is possible today
 
 NIST has standardized ML-DSA, and RFC 9964 defines how to use it in JWTs. .NET includes it, and `Microsoft.IdentityModel` signs and validates it.
 
@@ -419,4 +432,4 @@ Outside .NET, many JWT libraries can't verify ML-DSA yet. The NSA's December 202
 
 Duende IdentityServer has no built-in ML-DSA support yet. In the sample, we added it with a custom discovery response generator and JWKS writer, a token service decorator, and decorators on the key protector and key manager. Clients and APIs opt in to post-quantum signed tokens one at a time, and IdentityServer's own automatic key management rotates and stores the ML-DSA keys, including in the operational store. Clients that haven't opted in get the same tokens as before.
 
-Using IdentityServer's extensibility, you can sign tokens with post-quantum cryptography in Duende IdentityServer today.
+Through IdentityServer's extensibility, it's possible to sign tokens with post-quantum cryptography in Duende IdentityServer today, as this proof of concept shows.
