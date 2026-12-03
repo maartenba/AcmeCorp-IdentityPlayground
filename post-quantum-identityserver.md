@@ -77,10 +77,10 @@ ML-DSA comes in three parameter sets, all much larger than RSA-2048 or ECDSA P-2
 | RS256 (RSA-2048) | classical | 256 bytes | 256 bytes | today's default |
 | ES256 (P-256) | classical | 64 bytes | 64 bytes | today's compact option |
 | **ML-DSA-44** | NIST level 2 | 1,312 bytes | 2,420 bytes | smallest post-quantum option |
-| **ML-DSA-65** | NIST level 3 | 1,952 bytes | 3,309 bytes | general-purpose recommendation |
+| **ML-DSA-65** | NIST level 3 | 1,952 bytes | 3,309 bytes | general signing |
 | **ML-DSA-87** | NIST level 5 | 2,592 bytes | 4,627 bytes | highest security, required by CNSA 2.0 |
 
-These sizes are before Base64url encoding, which adds about a third. In our sample, an ML-DSA-65 access token is about **4.8 KB**, compared with roughly 1 KB for RS256.
+These sizes are before Base64url encoding, which adds about a third. In our tests, an ML-DSA-65 signed access token was about **4.8 KB**, compared with roughly 1 KB for the same token signed with RS256.
 
 ## Can Duende IdentityServer sign tokens with ML-DSA?
 
@@ -110,15 +110,28 @@ The sample, [AcmeCorp-IdentityPlayground on GitHub](https://github.com/maartenba
 - **WeatherApp**, a Razor Pages app using the ASP.NET Core OpenID Connect handler;
 - **a console client** using Duende's OidcClient with `private_key_jwt` client authentication.
 
-We wanted every part to work with ML-DSA-65 signed tokens, while RS256 stays the default for anything that hasn't opted in.
+In the sample, every part works with ML-DSA-65 signed tokens, while RS256 stays the default for anything that hasn't opted in.
 
 ### Step 1: Let clients and APIs opt in
 
 Following the OpenID Foundation's guidance, existing clients keep working as before. Relying parties that can verify ML-DSA opt in:
 
 ```csharp
-weatherApi.AllowedAccessTokenSigningAlgorithms.Add("ML-DSA-65");
-interactiveClient.AllowedIdentityTokenSigningAlgorithms.Add("ML-DSA-65");
+// An API that receives ML-DSA signed access tokens
+new ApiResource("weatherapi")
+{
+    Scopes = { "weatherapi.read" },
+    AllowedAccessTokenSigningAlgorithms = { "ML-DSA-65" }
+};
+
+// A client that receives ML-DSA signed ID tokens
+new Client
+{
+    ClientId = "interactive",
+    AllowedGrantTypes = GrantTypes.Code,
+    AllowedIdentityTokenSigningAlgorithms = { "ML-DSA-65" },
+    // ...
+};
 ```
 
 IdentityServer already picks a signing key that matches the allowed algorithms, so once an ML-DSA key exists, the token pipeline needs nothing else. In the sample, the opt-in is in [`Config.cs`](https://github.com/maartenba/AcmeCorp-IdentityPlayground/blob/pqc/AcmeCorp.IdentityServer/Config.cs), and all post-quantum services are registered by one call to `AddPostQuantumSigning()` in [`PostQuantumExtensions.cs`](https://github.com/maartenba/AcmeCorp-IdentityPlayground/blob/pqc/AcmeCorp.IdentityServer/PostQuantum/PostQuantumExtensions.cs).
@@ -191,13 +204,12 @@ The file itself also restores both values afterward, so the request object is le
 
 Signing keys should rotate on a schedule. A new key is announced before it's used, and an old key is kept until the tokens signed with it have expired. IdentityServer's [automatic key management](https://docs.duendesoftware.com/identityserver/fundamentals/key-management) handles this, but only for RSA and EC keys.
 
-Our first prototype loaded one static ML-DSA key from a file. It worked, but because it is a static key the key never rotated and wasn't protected at rest. For the final design, we wanted to reuse IdentityServer's own key manager without reflection into private members, and to prove it works with an end-to-end rotation test. It works like this:
+A single ML-DSA key loaded from a file would work for signing, but it would never rotate and wouldn't be protected at rest. The sample instead reuses IdentityServer's own key manager, without reflection into private members. It works like this:
 
 - **Slots.** IdentityServer's `KeyManager` can only create RSA and EC keys. The rest of its lifecycle, such as rotation timing, caching, locking, retention and storage, works for any algorithm. So each ML-DSA variant borrows an algorithm name that the key manager knows but that isn't otherwise in use, such as `ES384`. We call that a *slot*, and the key manager runs its normal schedule for it. See [`PostQuantumKeySlot.cs`](https://github.com/maartenba/AcmeCorp-IdentityPlayground/blob/pqc/AcmeCorp.IdentityServer/PostQuantum/PostQuantumKeySlot.cs).
 - **A key protector decorator.** When the key manager stores the slot key it just created, an `ISigningKeyProtector` decorator stores an ML-DSA key instead. It saves only the 32-byte seed, protected with ASP.NET Core Data Protection, under the real algorithm name and an RFC 7638 thumbprint as kid. The placeholder key is thrown away. See [`PostQuantumKeyProtector.cs`](https://github.com/maartenba/AcmeCorp-IdentityPlayground/blob/pqc/AcmeCorp.IdentityServer/PostQuantum/PostQuantumKeyProtector.cs) and [`MLDsaKeyContainer.cs`](https://github.com/maartenba/AcmeCorp-IdentityPlayground/blob/pqc/AcmeCorp.IdentityServer/PostQuantum/MLDsaKeyContainer.cs).
 - **A key manager decorator.** An `IKeyManager` decorator replaces slot keys with their ML-DSA keys before IdentityServer's signing and validation services see them. It's the `PostQuantumKeyProjection` class in `PostQuantumKeySlot.cs`.
-- **A startup check.** Before the server accepts requests, a hosted service runs a throw-away key manager against an in-memory store. If an IdentityServer upgrade changes the behavior the slots depend on, startup fails with a clear message instead of signing incorrectly.
-- **Migration.** The same hosted service imports keys from the earlier static-key version, keeping their kid and creation date, so upgrading doesn't break tokens already issued. Both are in [`PostQuantumStartup.cs`](https://github.com/maartenba/AcmeCorp-IdentityPlayground/blob/pqc/AcmeCorp.IdentityServer/PostQuantum/PostQuantumStartup.cs).
+- **A startup check.** Before the server accepts requests, a hosted service runs a throw-away key manager against an in-memory store. If an IdentityServer upgrade changes the behavior the slots depend on, startup fails with a clear message instead of signing incorrectly. See [`PostQuantumStartup.cs`](https://github.com/maartenba/AcmeCorp-IdentityPlayground/blob/pqc/AcmeCorp.IdentityServer/PostQuantum/PostQuantumStartup.cs).
 
 The key protector decorator is where the swap happens:
 
@@ -254,11 +266,11 @@ We also ran a rotation test with short intervals: 40-second rotation, 10-second 
 - retired keys disappeared from the JWKS and from the store;
 - each of 54 consecutive tokens validated against the JWKS fetched at that moment.
 
-A restart test changed the configuration between starts. ML-DSA keys survived restarts, and keys from the static-key version were imported with their original kid. ML-DSA-87 ran next to ML-DSA-65, and turning the feature off and back on picked up the same key again.
+A restart test changed the configuration between starts. ML-DSA keys survived restarts. ML-DSA-87 ran next to ML-DSA-65, and turning the feature off and back on picked up the same key again.
 
 ## How do ML-DSA tokens affect cookies?
 
-Larger tokens mean larger cookies in web apps that keep tokens in their authentication cookie. The sample's WeatherApp does this with the common `SaveTokens = true` setting, which stores the ID token, access token and refresh token in the encrypted cookie. ASP.NET Core splits a large cookie into chunks automatically, so sign-in kept working. We measured the cookie in our test setup:
+Larger tokens mean larger cookies in web apps that keep tokens in their authentication cookie. This is common with the ASP.NET Core OpenID Connect handler: with `SaveTokens = true`, the ID token, access token and refresh token are stored in the encrypted authentication cookie. The sample's web app, WeatherApp, uses this setting. ASP.NET Core splits a large cookie into chunks automatically, so sign-in kept working. We measured the WeatherApp cookie with both signing algorithms:
 
 | Tokens in the cookie | Cookie chunks | Total cookie size |
 |---|---|---|
@@ -269,13 +281,11 @@ The browser sends that cookie with every request to the app. Kestrel accepts up 
 
 ### Keep tokens on the server with server-side sessions
 
-We recommend keeping tokens out of the cookie. With server-side sessions, the session data, including the tokens, is stored on the server, and the cookie only carries a session identifier. The cookie stays small with any signing algorithm, and you can also see and revoke active sessions.
+Server-side sessions keep tokens out of the cookie. With server-side sessions, the session data, including the tokens, is stored on the server, and the cookie only carries a session identifier. The cookie stays small with any signing algorithm, and you can also see and revoke active sessions.
 
 - **Duende BFF.** For browser-based apps, the [Duende Backend for Frontend (BFF) security framework](https://duendesoftware.com/products/capabilities/backend-for-frontend) has built-in support for [server-side sessions](https://docs.duendesoftware.com/bff/fundamentals/session/server-side-sessions/). The BFF keeps tokens on the server, so they never reach the browser, and it also handles token refresh and back-channel logout.
-- **IdentityServer.** IdentityServer has its own [server-side sessions](https://docs.duendesoftware.com/identityserver/ui/server-side-sessions/) for the session at the identity provider. The sample already enables them, which is why IdentityServer's session cookie is only an identifier. They also enable session management features such as listing and ending a user's sessions.
+- **IdentityServer.** IdentityServer has its own [server-side sessions](https://docs.duendesoftware.com/identityserver/ui/server-side-sessions/) for the session at the identity provider. The sample's IdentityServer has them enabled, which is why its session cookie only contains an identifier. They also enable session management features such as listing and ending a user's sessions.
 - **Plain ASP.NET Core.** If you use the cookie handler directly, set [`CookieAuthenticationOptions.SessionStore`](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.authentication.cookies.cookieauthenticationoptions.sessionstore) to an `ITicketStore` implementation, for example one backed by a distributed cache. The cookie then holds only a key, and the authentication ticket with its tokens stays on the server.
-
-If you pilot ML-DSA with a web app, measure its cookie size first. If the cookie is close to a proxy limit, move to server-side sessions before you opt the app in.
 
 ## How do I try ML-DSA on macOS?
 
@@ -314,7 +324,8 @@ curl -s http://localhost:5055/.well-known/openid-configuration | grep -o '"id_to
 # The JWKS should contain an RSA key and an AKP key
 curl -s http://localhost:5055/.well-known/openid-configuration/jwks
 
-# Request an access token for the weather API; its header shows "alg":"ML-DSA-65"
+# Request an access token for the sample's weather API, using the sample's machine-to-machine client.
+# The token's header shows "alg":"ML-DSA-65"
 curl -s -d grant_type=client_credentials -d client_id=m2m.client \
   -d client_secret=511536EF-F270-4058-80CA-1C89C192F69A -d scope=weatherapi.read \
   http://localhost:5055/connect/token
@@ -326,11 +337,11 @@ The API and the clients also need ML-DSA support to validate tokens, so run them
 
 ## What are the tradeoffs and limitations?
 
-The sample is a working implementation, but IdentityServer doesn't include this as a feature. Before you plan a rollout, consider these limits:
+The sample is a working implementation, but IdentityServer doesn't include this as a feature. It has these limits:
 
 - **Platform.** ML-DSA needs Linux with OpenSSL 3.5 or later, or Windows with CNG PQC. macOS isn't supported in .NET 11, and support is currently planned for .NET 12. Every IdentityServer node, API and client that handles ML-DSA tokens needs a supported platform.
 - **Experimental APIs.** `MLDsa` is `[Experimental]` in .NET, and so is the hybrid `CompositeMLDsa`. Expect API changes.
-- **Token size.** An ML-DSA-65 token is about 4.8 KB. In the sample web app, the authentication cookie grows from about 4.2 KB to about 15.1 KB. Check the header size limits of your reverse proxies, and consider [server-side sessions](#keep-tokens-on-the-server-with-server-side-sessions) so tokens stay out of the cookie.
+- **Token size.** An ML-DSA-65 token is about 4.8 KB. In the sample web app, the authentication cookie grows from about 4.2 KB to about 15.1 KB, which can exceed the header size limits of some reverse proxies. [Server-side sessions](#keep-tokens-on-the-server-with-server-side-sessions) keep tokens out of the cookie.
 - **Relying-party readiness.** Every API and client receiving ML-DSA tokens needs a library that supports them. On .NET, that currently means pinning `Microsoft.IdentityModel` 8.23 or later. For other languages, check the support table in the OpenID Foundation's article, because many popular libraries have no plans yet.
 - **Publishing an `AKP` key affects every client.** All clients download it from the JWKS, including those that never opt in. `Microsoft.IdentityModel` handles this correctly, but test your other stacks.
 - **No `at_hash` or `c_hash`.** ML-DSA clients must use the authorization code flow until the specifications define a hash.
@@ -338,18 +349,19 @@ The sample is a working implementation, but IdentityServer doesn't include this 
 - **Slots have side effects.** Each ML-DSA variant uses one unused RS, PS or ES algorithm name, and each rotation generates one throw-away classical key. Adding any signing algorithm also makes IdentityServer create fresh keys for all algorithms, which is standard IdentityServer behavior.
 - **Turning the feature off takes effect immediately.** When the feature is disabled, ML-DSA keys are no longer published, so outstanding ML-DSA tokens stop validating. The keys stay in the store and are reused when you turn the feature back on.
 - **No hybrid signatures yet.** The sample signs with ML-DSA alone. Composite signatures, which combine a classical and a post-quantum signature, become an option once the JOSE specifications and libraries settle.
-- **Token signing doesn't cover TLS.** The OpenID Foundation and the NSA both stress post-quantum TLS, because it protects against "harvest now, decrypt later". Most organizations should move TLS before token signing.
+- **Token signing doesn't cover TLS.** The OpenID Foundation and the NSA both stress post-quantum TLS, because it protects against "harvest now, decrypt later".
 
-## How should I start a PQC migration for my identity platform?
+## What do the OpenID Foundation and the NSA say about planning a migration?
 
-We suggest the following order, based on the OpenID Foundation's guidance and the NSA's advisory:
+Both sources describe steps that also apply to identity systems:
 
-1. **Inventory.** List where your identity system relies on RSA or ECDSA, such as token signing, client authentication, TLS certificates and SAML.
-2. **Move TLS first.** Use TLS 1.3 and enable post-quantum key exchange where your platform supports it.
-3. **Check your relying parties.** Find out which JWT libraries your clients and APIs use, whether they support ML-DSA, and whether they tolerate `AKP` keys.
-4. **Pilot with one API and one client.** Enable ML-DSA for them only, measure token and cookie sizes, and watch your proxy and application logs. Web apps that store tokens in their cookie are good candidates for server-side sessions.
-5. **Expand per relying party.** Opt in more clients as their libraries are upgraded, and keep RS256 or ES256 for everyone else.
-6. **Plan for change.** The standards are still evolving, so choose infrastructure that can switch algorithms again later.
+- **Inventory.** The NSA asks organizations to inventory where they depend on public-key algorithms and digital signatures. In an identity system, that includes token signing, client authentication, TLS certificates and SAML.
+- **TLS.** The OpenID Foundation and the NSA both stress post-quantum TLS, because it protects against "harvest now, decrypt later".
+- **Relying parties.** The OpenID Foundation points out that clients and APIs need JWT libraries that support ML-DSA and that ignore `AKP` keys they can't use.
+- **One relying party at a time.** The OpenID Foundation describes moving clients to ML-DSA one at a time with client metadata, while the others keep RS256 or ES256.
+- **Crypto agility.** The NSA asks for systems that can change algorithms again later.
+
+Our team is still looking into formalizing guidance for Duende IdentityServer, and we'll keep you updated.
 
 ## Frequently asked questions
 
@@ -357,7 +369,7 @@ We suggest the following order, based on the OpenID Foundation's guidance and th
 ML-DSA is the standardized version of CRYSTALS-Dilithium, published by NIST as FIPS 204 in 2024.
 
 **Which ML-DSA variant should I use for tokens?**
-ML-DSA-65 is a good default. Use ML-DSA-44 if token size matters most. Use ML-DSA-87 if you need the highest security level or must meet CNSA 2.0.
+Duende's .NET 10 guide lists ML-DSA-65 for general signing. ML-DSA-44 has the smallest keys and signatures. CNSA 2.0 specifies ML-DSA-87. The sample supports all three.
 
 **Does post-quantum token signing protect against "harvest now, decrypt later"?**
 No. That attack targets encryption, so use post-quantum TLS to protect traffic recorded today. For signatures, the NSA describes a related risk called "trust now, forge later". Anything that must stay trustworthy for years, such as roots of trust or signed firmware, needs post-quantum signatures early. Access and ID tokens usually expire within minutes or hours. For tokens, the reason to start now is that the migration takes years.
@@ -369,7 +381,7 @@ No. IdentityServer can sign tokens per client and per API, so you can move one r
 Not in .NET 10 or .NET 11. Use Docker with a Linux image, as shown above.
 
 **Will Duende IdentityServer support ML-DSA natively?**
-IdentityServer 8.0.11 doesn't include ML-DSA support. The extension points shown in this article let you use it today.
+IdentityServer 8.0.11 doesn't include ML-DSA support. The extension points shown in this article let you use it today. Our team is still looking into this, and we'll keep you updated.
 
 ## Conclusion: you can use PQC in Duende IdentityServer today
 
@@ -383,6 +395,6 @@ Using IdentityServer's extensibility, you can sign tokens with post-quantum cryp
 
 To get started:
 
-- [Start with Duende IdentityServer for free](https://duendesoftware.com/start-for-free), then pilot ML-DSA with one API and one client.
+- [Start with Duende IdentityServer for free](https://duendesoftware.com/start-for-free), and try the sample with your own setup.
 - [Talk to a Duende expert](https://duendesoftware.com/contact/sales) about your PQC migration plan.
 - Read the [key management documentation](https://docs.duendesoftware.com/identityserver/fundamentals/key-management) to see the lifecycle the sample builds on.
