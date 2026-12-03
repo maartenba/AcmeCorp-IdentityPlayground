@@ -4,6 +4,7 @@ using AcmeCorp.IdentityServer;
 using AcmeCorp.IdentityServer.Data;
 using AcmeCorp.IdentityServer.DynamicProviders;
 using AcmeCorp.IdentityServer.Models;
+using AcmeCorp.IdentityServer.PostQuantum;
 using Duende.IdentityServer;
 using Duende.IdentityServer.Services;
 using IdentityServerHost.Pages.Portal;
@@ -43,6 +44,9 @@ builder.Services.Configure<IdentityPasskeyOptions>(options =>
         !context.CrossOrigin || context.Origin == "https://localhost:5443");
 });
 
+// "ML-DSA-65" when post-quantum signing is enabled and supported on this platform, otherwise null (RSA only).
+var postQuantumAlgorithm = PostQuantumExtensions.GetActiveAlgorithm(builder.Configuration);
+
 builder.Services
     .AddIdentityServer(options =>
     {
@@ -77,12 +81,13 @@ builder.Services
         }
     ])
     .AddAspNetIdentity<ApplicationUser>()
-    .AddInMemoryClients(Config.Clients)
-    .AddInMemoryApiResources(Config.ApiResources)
+    .AddInMemoryClients(Config.GetClients(postQuantumAlgorithm))
+    .AddInMemoryApiResources(Config.GetApiResources(postQuantumAlgorithm))
     .AddInMemoryApiScopes(Config.ApiScopes)
     .AddInMemoryIdentityResources(Config.IdentityResources)
     .AddServerSideSessions()
     .AddJwtBearerClientAuthentication()
+    .AddPostQuantumSigning(builder.Configuration)
     .AddLicenseSummary();
 
 builder.Services.ConfigureOptions<GoogleDynamicConfigureOptions>();

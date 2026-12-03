@@ -9,6 +9,11 @@
     <ItemGroup>
       <PackageReference Include="Duende.IdentityModel" Version="8.1.0" />
       <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.0" />
+
+      <!-- ML-DSA / "AKP" JWK support arrived in Microsoft.IdentityModel 8.23; the ASP.NET Core packages pull in an older version transitively -->
+      <PackageReference Include="Microsoft.IdentityModel.Tokens" Version="8.25.0" />
+      <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.25.0" />
+      <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.25.0" />
     </ItemGroup>
 
 </Project>
